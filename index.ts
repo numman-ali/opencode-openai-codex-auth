@@ -56,7 +56,15 @@ import {
 	rewriteUrlForCodex,
 	shouldRefreshToken,
 	transformRequestForCodex,
+	handleRateLimitWithRotation,
+	getActiveAccountCredentials,
+	isRateLimitError,
 } from "./lib/request/fetch-helpers.js";
+import {
+	isMultiAccountEnabled,
+	addAccount,
+	getCurrentAccount,
+} from "./lib/auth/account-manager.js";
 import type { UserConfig } from "./lib/types.js";
 
 /**
@@ -164,64 +172,108 @@ export const OpenAIAuthPlugin: Plugin = async ({ client }: PluginInput) => {
 						input: Request | string | URL,
 						init?: RequestInit,
 					): Promise<Response> {
-						// Step 1: Check and refresh token if needed
-						let currentAuth = await getAuth();
-						if (shouldRefreshToken(currentAuth)) {
-							currentAuth = await refreshAndUpdateToken(currentAuth, client);
+						const MAX_RETRY_ATTEMPTS = 5;
+						let retryCount = 0;
+						let currentAccountId = accountId;
+						let currentAccessToken = "";
+
+						while (retryCount < MAX_RETRY_ATTEMPTS) {
+							let authToUse = await getAuth();
+
+							if (isMultiAccountEnabled()) {
+								const multiAccountCreds = await getActiveAccountCredentials();
+								if (multiAccountCreds) {
+									currentAccessToken = multiAccountCreds.accessToken;
+									currentAccountId = multiAccountCreds.accountId;
+								} else {
+									if (shouldRefreshToken(authToUse)) {
+										authToUse = await refreshAndUpdateToken(authToUse, client);
+									}
+									currentAccessToken = authToUse.type === "oauth" ? authToUse.access : "";
+									currentAccountId = accountId;
+								}
+							} else {
+								if (shouldRefreshToken(authToUse)) {
+									authToUse = await refreshAndUpdateToken(authToUse, client);
+								}
+								currentAccessToken = authToUse.type === "oauth" ? authToUse.access : "";
+								currentAccountId = accountId;
+							}
+
+							const originalUrl = extractRequestUrl(input);
+							const url = rewriteUrlForCodex(originalUrl);
+
+							const originalBody = init?.body ? JSON.parse(init.body as string) : {};
+							const isStreaming = originalBody.stream === true;
+
+							const transformation = await transformRequestForCodex(
+								init,
+								url,
+								userConfig,
+								codexMode,
+							);
+							const requestInit = transformation?.updatedInit ?? init;
+
+							const headers = createCodexHeaders(
+								requestInit,
+								currentAccountId,
+								currentAccessToken,
+								{
+									model: transformation?.body.model,
+									promptCacheKey: (transformation?.body as any)?.prompt_cache_key,
+								},
+							);
+
+							const response = await fetch(url, {
+								...requestInit,
+								headers,
+							});
+
+							logRequest(LOG_STAGES.RESPONSE, {
+								status: response.status,
+								ok: response.ok,
+								statusText: response.statusText,
+								headers: Object.fromEntries(response.headers.entries()),
+								retryCount,
+								accountId: currentAccountId,
+							});
+
+							if (!response.ok) {
+								const errorResponse = await handleErrorResponse(response);
+
+								if (isRateLimitError(errorResponse) && isMultiAccountEnabled()) {
+									const rotationResult = await handleRateLimitWithRotation(
+										errorResponse,
+										currentAccountId,
+									);
+
+									if (rotationResult.shouldRetry && rotationResult.newAccount) {
+										retryCount++;
+										console.log(
+											`[${PLUGIN_NAME}] Retrying with account ${rotationResult.newAccount.id} (attempt ${retryCount}/${MAX_RETRY_ATTEMPTS})`,
+										);
+										continue;
+									}
+								}
+
+								return errorResponse;
+							}
+
+							return await handleSuccessResponse(response, isStreaming);
 						}
 
-						// Step 2: Extract and rewrite URL for Codex backend
-						const originalUrl = extractRequestUrl(input);
-						const url = rewriteUrlForCodex(originalUrl);
-
-						// Step 3: Transform request body with model-specific Codex instructions
-						// Instructions are fetched per model family (codex-max, codex, gpt-5.1)
-						// Capture original stream value before transformation
-						// generateText() sends no stream field, streamText() sends stream=true
-						const originalBody = init?.body ? JSON.parse(init.body as string) : {};
-						const isStreaming = originalBody.stream === true;
-
-						const transformation = await transformRequestForCodex(
-							init,
-							url,
-							userConfig,
-							codexMode,
-						);
-						const requestInit = transformation?.updatedInit ?? init;
-
-						// Step 4: Create headers with OAuth and ChatGPT account info
-						const accessToken =
-							currentAuth.type === "oauth" ? currentAuth.access : "";
-						const headers = createCodexHeaders(
-							requestInit,
-							accountId,
-							accessToken,
+						return new Response(
+							JSON.stringify({
+								error: {
+									message: ERROR_MESSAGES.ALL_ACCOUNTS_RATE_LIMITED,
+									type: "rate_limit_exceeded",
+								},
+							}),
 							{
-								model: transformation?.body.model,
-								promptCacheKey: (transformation?.body as any)?.prompt_cache_key,
+								status: 429,
+								headers: { "content-type": "application/json" },
 							},
 						);
-
-						// Step 5: Make request to Codex API
-						const response = await fetch(url, {
-							...requestInit,
-							headers,
-						});
-
-						// Step 6: Log response
-						logRequest(LOG_STAGES.RESPONSE, {
-							status: response.status,
-							ok: response.ok,
-							statusText: response.statusText,
-							headers: Object.fromEntries(response.headers.entries()),
-						});
-
-						// Step 7: Handle error or success response
-						if (!response.ok) {
-							return await handleErrorResponse(response);
-						}
-
-						return await handleSuccessResponse(response, isStreaming);
 					},
 				};
 			},
