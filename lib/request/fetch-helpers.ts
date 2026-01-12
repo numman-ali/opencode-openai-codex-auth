@@ -6,11 +6,18 @@
 import type { Auth } from "@opencode-ai/sdk";
 import type { OpencodeClient } from "@opencode-ai/sdk";
 import { refreshAccessToken } from "../auth/auth.js";
+import {
+	isMultiAccountEnabled,
+	getCurrentAccount,
+	markAccountRateLimited,
+	switchToNextAccount,
+	refreshAccountToken,
+} from "../auth/account-manager.js";
 import { logRequest } from "../logger.js";
 import { getCodexInstructions, getModelFamily } from "../prompts/codex.js";
 import { transformRequestBody, normalizeModel } from "./request-transformer.js";
 import { convertSseToJson, ensureContentType } from "./response-handler.js";
-import type { UserConfig, RequestBody } from "../types.js";
+import type { UserConfig, RequestBody, AccountCredentials } from "../types.js";
 import {
 	PLUGIN_NAME,
 	HTTP_STATUS,
@@ -272,4 +279,91 @@ async function mapUsageLimit404(response: Response): Promise<Response | null> {
 		statusText: "Too Many Requests",
 		headers,
 	});
+}
+
+export function isRateLimitError(response: Response): boolean {
+	return response.status === HTTP_STATUS.TOO_MANY_REQUESTS;
+}
+
+export function extractRateLimitResetTime(response: Response): number | undefined {
+	const headers = response.headers;
+	const primaryReset = headers.get("x-codex-primary-reset-at");
+	const secondaryReset = headers.get("x-codex-secondary-reset-at");
+
+	if (primaryReset) {
+		const timestamp = parseInt(primaryReset, 10);
+		if (Number.isFinite(timestamp)) return timestamp * 1000;
+	}
+
+	if (secondaryReset) {
+		const timestamp = parseInt(secondaryReset, 10);
+		if (Number.isFinite(timestamp)) return timestamp * 1000;
+	}
+
+	return undefined;
+}
+
+export async function handleRateLimitWithRotation(
+	response: Response,
+	currentAccountId: string | undefined,
+): Promise<{ shouldRetry: boolean; newAccount?: AccountCredentials }> {
+	if (!isMultiAccountEnabled()) {
+		return { shouldRetry: false };
+	}
+
+	if (!isRateLimitError(response)) {
+		return { shouldRetry: false };
+	}
+
+	const resetTime = extractRateLimitResetTime(response);
+
+	if (currentAccountId) {
+		markAccountRateLimited(currentAccountId, resetTime);
+	}
+
+	const switchResult = switchToNextAccount();
+
+	if (!switchResult.success) {
+		console.error(`[${PLUGIN_NAME}] ${switchResult.message}`);
+		return { shouldRetry: false };
+	}
+
+	console.log(`[${PLUGIN_NAME}] Rate limit hit, switching to account: ${switchResult.account?.id}`);
+
+	return {
+		shouldRetry: true,
+		newAccount: switchResult.account,
+	};
+}
+
+export async function getActiveAccountCredentials(): Promise<{
+	accessToken: string;
+	accountId: string;
+} | null> {
+	if (!isMultiAccountEnabled()) {
+		return null;
+	}
+
+	let account = getCurrentAccount();
+	if (!account) {
+		return null;
+	}
+
+	if (account.expiresAt < Date.now()) {
+		const refreshed = await refreshAccountToken(account);
+		if (!refreshed) {
+			const switchResult = switchToNextAccount();
+			if (!switchResult.success || !switchResult.account) {
+				return null;
+			}
+			account = switchResult.account;
+		} else {
+			account = refreshed;
+		}
+	}
+
+	return {
+		accessToken: account.accessToken,
+		accountId: account.chatgptAccountId || account.id,
+	};
 }

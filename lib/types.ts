@@ -1,6 +1,60 @@
 import type { Auth, Provider, Model } from "@opencode-ai/sdk";
 
 /**
+ * 单个账号的认证信息
+ * Single account authentication information
+ */
+export interface AccountCredentials {
+	/** 账号唯一标识（如邮箱或自定义名称） */
+	id: string;
+	/** OAuth access token */
+	accessToken: string;
+	/** OAuth refresh token */
+	refreshToken: string;
+	/** Token 过期时间戳 (毫秒) */
+	expiresAt: number;
+	/** ChatGPT 账号 ID（从 JWT 解析） */
+	chatgptAccountId?: string;
+	/** 账号是否已达到使用限额 */
+	isRateLimited?: boolean;
+	/** 限额重置时间戳 (毫秒) */
+	rateLimitResetsAt?: number;
+	/** 最后使用时间 */
+	lastUsedAt?: number;
+}
+
+/**
+ * 多账号配置
+ * Multi-account configuration
+ */
+export interface MultiAccountConfig {
+	/** 是否启用多账号轮换 */
+	enabled: boolean;
+	/** 账号列表 */
+	accounts: AccountCredentials[];
+	/** 当前使用的账号索引 */
+	currentAccountIndex: number;
+	/** 轮换策略: 'sequential' 顺序轮换, 'random' 随机选择, 'least-used' 最少使用优先 */
+	rotationStrategy: 'sequential' | 'random' | 'least-used';
+	/** 遇到限额后自动切换到下一个账号 */
+	autoRotateOnRateLimit: boolean;
+	/** 当所有账号都达到限额时的行为: 'error' 返回错误, 'wait' 等待最早解除限额的账号 */
+	allAccountsLimitedBehavior: 'error' | 'wait';
+}
+
+/**
+ * 账号切换结果
+ * Account switch result
+ */
+export interface AccountSwitchResult {
+	success: boolean;
+	account?: AccountCredentials;
+	message: string;
+	/** 如果所有账号都被限额，最早解除限额的时间 */
+	earliestResetTime?: number;
+}
+
+/**
  * Plugin configuration from ~/.opencode/openai-codex-auth-config.json
  */
 export interface PluginConfig {
@@ -9,6 +63,11 @@ export interface PluginConfig {
 	 * @default true
 	 */
 	codexMode?: boolean;
+	/**
+	 * 多账号配置
+	 * Multi-account configuration for automatic rotation
+	 */
+	multiAccount?: MultiAccountConfig;
 }
 
 /**

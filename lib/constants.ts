@@ -52,6 +52,9 @@ export const ERROR_MESSAGES = {
 	NO_ACCOUNT_ID: "Failed to extract accountId from token",
 	TOKEN_REFRESH_FAILED: "Failed to refresh token, authentication required",
 	REQUEST_PARSE_ERROR: "Error parsing request",
+	ALL_ACCOUNTS_RATE_LIMITED: "All accounts have reached their usage limits",
+	MULTI_ACCOUNT_NOT_ENABLED: "Multi-account rotation is not enabled",
+	ACCOUNT_SWITCH_FAILED: "Failed to switch to next account",
 } as const;
 
 /** Log stages for request logging */
