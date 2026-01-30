@@ -1,7 +1,7 @@
 {
-  "name": "opencode-openai-codex-auth",
-  "version": "4.3.0",
-  "description": "OpenAI ChatGPT (Codex backend) OAuth auth plugin for opencode - use your ChatGPT Plus/Pro subscription instead of API credits",
+  "name": "codex-multi-auth",
+  "version": "0.1.0",
+  "description": "Multi-account Codex OAuth auth plugin for opencode - automatic rate limit rotation across multiple ChatGPT accounts",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "type": "module",
@@ -9,7 +9,7 @@
   "author": "Numman Ali",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/numman-ali/opencode-openai-codex-auth.git"
+    "url": "git+https://github.com/remorses/codex-multi-auth.git"
   },
   "keywords": [
     "opencode",
@@ -21,11 +21,13 @@
     "plugin",
     "auth",
     "chatgpt-plus",
-    "chatgpt-pro"
+    "chatgpt-pro",
+    "multi-account",
+    "rate-limit"
   ],
-  "homepage": "https://github.com/numman-ali/opencode-openai-codex-auth#readme",
+  "homepage": "https://github.com/remorses/codex-multi-auth#readme",
   "bugs": {
-    "url": "https://github.com/numman-ali/opencode-openai-codex-auth/issues"
+    "url": "https://github.com/remorses/codex-multi-auth/issues"
   },
   "scripts": {
     "build": "tsc && cp lib/oauth-success.html dist/lib/",
@@ -36,7 +38,7 @@
     "test:coverage": "vitest run --coverage"
   },
   "bin": {
-    "opencode-openai-codex-auth": "./scripts/install-opencode-codex-auth.js",
+    "codex-multi-auth": "./scripts/install-opencode-codex-auth.js",
     "codex-accounts": "./scripts/manage-accounts.js"
   },
   "files": [

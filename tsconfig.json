@@ -28,6 +28,7 @@
     "node_modules",
     "dist",
     "test",
-    "**/*.mjs"
+    "**/*.mjs",
+    "opensrc"
   ]
 }

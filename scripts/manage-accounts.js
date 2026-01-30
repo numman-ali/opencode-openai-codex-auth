@@ -80,7 +80,6 @@ async function addAccount() {
 		decodeJWT,
 		REDIRECT_URI,
 		startLocalOAuthServer,
-		openBrowserUrl,
 		JWT_CLAIM_PATH,
 	} = await loadModules();
 
@@ -95,12 +94,18 @@ async function addAccount() {
 	const { pkce, state, url } = await createAuthorizationFlow();
 	const serverInfo = await startLocalOAuthServer({ state });
 
-	openBrowserUrl(url);
+	// Print URL and copy to clipboard on macOS
+	console.log(`\nOpen this URL in your browser:\n${url}\n`);
+	if (process.platform === "darwin") {
+		const { exec } = await import("node:child_process");
+		exec(`echo ${JSON.stringify(url)} | pbcopy`, (err) => {
+			if (!err) console.log("(URL copied to clipboard)\n");
+		});
+	}
 
 	let tokens;
 	if (!serverInfo.ready) {
 		serverInfo.close();
-		console.log(`Open this URL in your browser:\n${url}\n`);
 		const rl = createInterface({ input: stdin, output: stdout });
 		try {
 			const input = await rl.question("Paste the full redirect URL here: ");

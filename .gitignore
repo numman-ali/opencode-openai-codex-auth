@@ -8,3 +8,6 @@ opencode.json
 .opencode/
 tmp
 .codex-cache
+
+# opensrc - source code for packages
+opensrc/
