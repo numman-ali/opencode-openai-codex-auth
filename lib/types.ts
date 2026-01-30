@@ -218,6 +218,7 @@ export interface ManagedAccount {
 	expiresAt?: number;
 	rateLimitResetTime?: number;
 	lastUsed: number;
+	addedAt?: number;
 	email?: string;
 	lastSwitchReason?: "rate-limit" | "initial" | "rotation";
 }

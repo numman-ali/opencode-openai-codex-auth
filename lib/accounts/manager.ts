@@ -79,6 +79,7 @@ export class AccountManager {
 				expiresAt: index === activeIndex ? auth.expires : undefined,
 				rateLimitResetTime: acc.rateLimitResetTime,
 				lastUsed: acc.lastUsed,
+				addedAt: acc.addedAt,
 				email: acc.email,
 				lastSwitchReason: acc.lastSwitchReason,
 			}));
@@ -120,7 +121,7 @@ export class AccountManager {
 				refreshToken: acc.refreshToken,
 				chatgptAccountId: acc.chatgptAccountId,
 				email: acc.email,
-				addedAt: acc.lastUsed || Date.now(),
+				addedAt: acc.addedAt || Date.now(),
 				lastUsed: acc.lastUsed,
 				lastSwitchReason: acc.lastSwitchReason,
 				rateLimitResetTime: acc.rateLimitResetTime,
@@ -237,6 +238,7 @@ export class AccountManager {
 			accessToken,
 			expiresAt,
 			lastUsed: 0,
+			addedAt: Date.now(),
 			email,
 		});
 	}

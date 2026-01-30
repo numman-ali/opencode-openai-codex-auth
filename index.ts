@@ -48,6 +48,7 @@ import {
 	PROVIDER_ID,
 	MAX_ACCOUNTS,
 	HTTP_STATUS,
+	MAX_RETRY_ATTEMPTS,
 } from "./lib/constants.js";
 import { logRequest, logDebug } from "./lib/logger.js";
 import {
@@ -190,6 +191,9 @@ export const OpenAIAuthPlugin: Plugin = async ({ client }: PluginInput) => {
 				const pluginConfig = loadPluginConfig();
 				const codexMode = getCodexMode(pluginConfig);
 
+				// Simple mutex for token refresh to prevent race conditions
+				let refreshPromise: Promise<void> | null = null;
+
 				return {
 					apiKey: DUMMY_API_KEY,
 					baseURL: CODEX_BASE_URL,
@@ -197,44 +201,34 @@ export const OpenAIAuthPlugin: Plugin = async ({ client }: PluginInput) => {
 						input: Request | string | URL,
 						init?: RequestInit,
 					): Promise<Response> {
-						const account = accountManager.getCurrentOrNext();
-						if (!account) {
-							const waitTime = accountManager.getMinWaitTime();
-							if (waitTime > 0) {
-								logDebug(
-									`[${PLUGIN_NAME}] All accounts rate limited, waiting ${Math.ceil(waitTime / 1000)}s`,
-								);
+						// Parse body safely - handle string, object, or other types
+						let originalBody: Record<string, unknown> = {};
+						if (init?.body) {
+							if (typeof init.body === "string") {
+								try {
+									originalBody = JSON.parse(init.body);
+								} catch {
+									// Not JSON, leave as empty object
+								}
+							} else if (
+								init.body !== null &&
+								typeof init.body === "object" &&
+								!ArrayBuffer.isView(init.body) &&
+								!(init.body instanceof ReadableStream) &&
+								!(init.body instanceof ArrayBuffer) &&
+								!(init.body instanceof FormData) &&
+								!(init.body instanceof Blob) &&
+								!(init.body instanceof URLSearchParams)
+							) {
+								// Plain object - but BodyInit doesn't really allow plain objects,
+								// so this is a safety check
+								originalBody = init.body as unknown as Record<string, unknown>;
 							}
-							throw new Error("All accounts are rate limited");
 						}
-
-						let authDetails = accountManager.accountToAuth(account);
-
-						if (accessTokenExpired(authDetails)) {
-							const refreshResult = await refreshAccessToken(account.refreshToken);
-							if (refreshResult.type === "failed") {
-								throw new Error(ERROR_MESSAGES.TOKEN_REFRESH_FAILED);
-							}
-							accountManager.updateAccount(
-								account,
-								refreshResult.access,
-								refreshResult.expires,
-								refreshResult.refresh,
-							);
-							authDetails = accountManager.accountToAuth(account);
-
-							await client.auth.set({
-								path: { id: PROVIDER_ID },
-								body: accountManager.toAuthDetails(),
-							});
-							await accountManager.save();
-						}
+						const isStreaming = originalBody.stream === true;
 
 						const originalUrl = extractRequestUrl(input);
 						const url = rewriteUrlForCodex(originalUrl);
-
-						const originalBody = init?.body ? JSON.parse(init.body as string) : {};
-						const isStreaming = originalBody.stream === true;
 
 						const transformation = await transformRequestForCodex(
 							init,
@@ -244,56 +238,121 @@ export const OpenAIAuthPlugin: Plugin = async ({ client }: PluginInput) => {
 						);
 						const requestInit = transformation?.updatedInit ?? init;
 
-						const headers = createCodexHeaders(
-							requestInit,
-							account.chatgptAccountId,
-							authDetails.access,
-							{
-								model: transformation?.body.model,
-								promptCacheKey: (transformation?.body as any)?.prompt_cache_key,
-							},
-						);
+						// Retry loop for rate limit handling
+						let retryCount = 0;
+						while (retryCount <= MAX_RETRY_ATTEMPTS) {
+							const account = accountManager.getCurrentOrNext();
+							if (!account) {
+								const waitTime = accountManager.getMinWaitTime();
+								if (waitTime > 0) {
+									logDebug(
+										`[${PLUGIN_NAME}] All accounts rate limited, min wait ${Math.ceil(waitTime / 1000)}s`,
+									);
+								}
+								throw new Error("All accounts are rate limited");
+							}
 
-						const response = await fetch(url, {
-							...requestInit,
-							headers,
-						});
+							let authDetails = accountManager.accountToAuth(account);
 
-						logRequest(LOG_STAGES.RESPONSE, {
-							status: response.status,
-							ok: response.ok,
-							statusText: response.statusText,
-							headers: Object.fromEntries(response.headers.entries()),
-							accountIndex: account.index,
-							accountCount: accountManager.getAccountCount(),
-						});
+							// Token refresh with mutex to prevent concurrent refreshes
+							if (accessTokenExpired(authDetails)) {
+								if (refreshPromise) {
+									await refreshPromise;
+									authDetails = accountManager.accountToAuth(account);
+								}
 
-						if (response.status === HTTP_STATUS.TOO_MANY_REQUESTS) {
-							const retryAfter = response.headers.get("retry-after");
-							const retryMs = retryAfter
-								? parseInt(retryAfter, 10) * 1000
-								: 60 * 1000;
-							accountManager.markRateLimited(account, retryMs);
-							await accountManager.save();
+								if (accessTokenExpired(authDetails)) {
+									refreshPromise = (async () => {
+										const refreshResult = await refreshAccessToken(account.refreshToken);
+										if (refreshResult.type === "failed") {
+											throw new Error(ERROR_MESSAGES.TOKEN_REFRESH_FAILED);
+										}
+										accountManager.updateAccount(
+											account,
+											refreshResult.access,
+											refreshResult.expires,
+											refreshResult.refresh,
+										);
 
-							logDebug(
-								`[${PLUGIN_NAME}] Account ${account.index} rate limited, retry after ${Math.ceil(retryMs / 1000)}s`,
+										await client.auth.set({
+											path: { id: PROVIDER_ID },
+											body: accountManager.toAuthDetails(),
+										});
+										await accountManager.save();
+									})();
+
+									try {
+										await refreshPromise;
+									} finally {
+										refreshPromise = null;
+									}
+
+									authDetails = accountManager.accountToAuth(account);
+								}
+							}
+
+							const headers = createCodexHeaders(
+								requestInit,
+								account.chatgptAccountId,
+								authDetails.access,
+								{
+									model: transformation?.body.model,
+									promptCacheKey: (transformation?.body as any)?.prompt_cache_key,
+								},
 							);
 
-							const nextAccount = accountManager.getNext();
-							if (nextAccount && nextAccount.index !== account.index) {
-								accountManager.markSwitched(nextAccount, "rate-limit");
+							const response = await fetch(url, {
+								...requestInit,
+								headers,
+							});
+
+							logRequest(LOG_STAGES.RESPONSE, {
+								status: response.status,
+								ok: response.ok,
+								statusText: response.statusText,
+								headers: Object.fromEntries(response.headers.entries()),
+								accountIndex: account.index,
+								accountCount: accountManager.getAccountCount(),
+								retryCount,
+							});
+
+							// Handle rate limiting with automatic retry
+							if (response.status === HTTP_STATUS.TOO_MANY_REQUESTS) {
+								const retryAfter = response.headers.get("retry-after");
+								const retryMs = retryAfter
+									? parseInt(retryAfter, 10) * 1000
+									: 60 * 1000;
+								accountManager.markRateLimited(account, retryMs);
+								await accountManager.save();
+
 								logDebug(
-									`[${PLUGIN_NAME}] Switching to account ${nextAccount.index}`,
+									`[${PLUGIN_NAME}] Account ${account.index} rate limited, retry after ${Math.ceil(retryMs / 1000)}s`,
 								);
+
+								// Check if there's another account available
+								const nextAccount = accountManager.getCurrentOrNext();
+								if (nextAccount && nextAccount.index !== account.index) {
+									accountManager.markSwitched(nextAccount, "rate-limit");
+									logDebug(
+										`[${PLUGIN_NAME}] Retrying with account ${nextAccount.index} (attempt ${retryCount + 1}/${MAX_RETRY_ATTEMPTS})`,
+									);
+									retryCount++;
+									continue; // Retry with next account
+								}
+
+								// No other account available, return the 429
+								return await handleErrorResponse(response);
 							}
+
+							if (!response.ok) {
+								return await handleErrorResponse(response);
+							}
+
+							return await handleSuccessResponse(response, isStreaming);
 						}
 
-						if (!response.ok) {
-							return await handleErrorResponse(response);
-						}
-
-						return await handleSuccessResponse(response, isStreaming);
+						// Max retries exceeded
+						throw new Error(`Rate limited after ${MAX_RETRY_ATTEMPTS} retry attempts`);
 					},
 				};
 			},

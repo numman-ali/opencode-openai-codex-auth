@@ -82,3 +82,6 @@ export const AUTH_LABELS = {
 
 /** Multi-account configuration */
 export const MAX_ACCOUNTS = 10;
+
+/** Maximum retry attempts when rate limited before giving up */
+export const MAX_RETRY_ATTEMPTS = 3;

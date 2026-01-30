@@ -57,6 +57,40 @@ Minimal configs are not supported for GPT‑5.x; use the full configs above.
 - Variant system support (v1.0.210+) + legacy presets
 - Multimodal input enabled for all models
 - Usage‑aware errors + automatic token refresh
+- **Multi-account support** with automatic rate limit rotation
+---
+## 👥 Multi-Account Support
+
+Heavy users can configure up to 10 ChatGPT accounts. When one account hits rate limits, the plugin automatically switches to the next available account.
+
+### Adding Accounts
+
+**During initial login:**
+```bash
+opencode auth login
+# After first account: "You have 1 account(s). Add another? [y/N]: y"
+```
+
+**Add accounts later:**
+```bash
+codex-accounts add      # Opens browser OAuth
+codex-accounts list     # Show all accounts
+codex-accounts remove 1 # Remove account at index 1
+```
+
+### How It Works
+
+1. Request sent using current account
+2. If 429 (rate limit) received, marks account as rate-limited
+3. Automatically retries with next available account (up to 3 retries)
+4. Rate limit state persists across sessions
+
+### Storage
+
+Account metadata stored at:
+- **Linux/macOS:** `~/.local/share/opencode/openai-codex-accounts.json`
+- **Windows:** `%APPDATA%/opencode/openai-codex-accounts.json`
+
 ---
 ## 📚 Docs
 - Getting Started: `docs/getting-started.md`

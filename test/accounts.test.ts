@@ -194,6 +194,41 @@ describe("AccountManager", () => {
 			const accounts = manager.getAccounts();
 			expect(accounts[1].refreshToken).toBe("refresh2");
 		});
+
+		it("sets addedAt timestamp when adding account", () => {
+			const auth = createAuth("refresh1|account1");
+			const manager = new AccountManager(auth, null);
+			const before = Date.now();
+
+			manager.addAccount("refresh2", "account2");
+
+			const accounts = manager.getAccounts();
+			expect(accounts[1].addedAt).toBeGreaterThanOrEqual(before);
+			expect(accounts[1].addedAt).toBeLessThanOrEqual(Date.now());
+		});
+	});
+
+	describe("addedAt preservation", () => {
+		it("preserves addedAt from storage", () => {
+			const auth = createAuth("refresh1|account1");
+			const originalAddedAt = Date.now() - 86400000; // 1 day ago
+			const stored: AccountStorage = {
+				version: 1,
+				accounts: [
+					{
+						refreshToken: "stored_refresh1",
+						chatgptAccountId: "stored_account1",
+						addedAt: originalAddedAt,
+						lastUsed: Date.now(),
+					},
+				],
+				activeIndex: 0,
+			};
+			const manager = new AccountManager(auth, stored);
+
+			const accounts = manager.getAccounts();
+			expect(accounts[0].addedAt).toBe(originalAddedAt);
+		});
 	});
 
 	describe("removeAccount", () => {
