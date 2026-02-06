@@ -56,8 +56,7 @@ export function formatMultiAccountRefresh(accounts: ManagedAccount[]): string {
 
 export class AccountManager {
 	private accounts: ManagedAccount[] = [];
-	private currentIndex = 0;
-	private currentAccountIndex = -1;
+	private currentAccountIndex = 0;
 
 	constructor(auth: OAuthAuthDetails, storedAccounts?: AccountStorage | null) {
 		if (storedAccounts && storedAccounts.accounts.length > 0) {
@@ -69,7 +68,6 @@ export class AccountManager {
 					: 0;
 
 			this.currentAccountIndex = activeIndex;
-			this.currentIndex = activeIndex;
 
 			this.accounts = storedAccounts.accounts.map((acc, index) => ({
 				index,
@@ -89,7 +87,6 @@ export class AccountManager {
 			const parsedAccounts = parseMultiAccountRefresh(auth.refresh);
 
 			this.currentAccountIndex = 0;
-			this.currentIndex = 0;
 
 			if (parsedAccounts.length > 0) {
 				this.accounts = parsedAccounts.map((acc, index) => ({
@@ -154,6 +151,14 @@ export class AccountManager {
 		return this.accounts.length;
 	}
 
+	/**
+	 * Get current account if available, otherwise get next available account.
+	 * 
+	 * Selection is deterministic and sequential:
+	 * - Always starts with account 0 (or persisted activeIndex)
+	 * - On rate limit, moves to next account in order (0 → 1 → 2 → ...)
+	 * - Skips rate-limited accounts
+	 */
 	getCurrentOrNext(): ManagedAccount | null {
 		this.accounts.forEach(clearExpiredRateLimit);
 
@@ -164,31 +169,44 @@ export class AccountManager {
 			return current;
 		}
 
-		const next = this.getNext();
+		// Current account is rate-limited, find next available in sequential order
+		const next = this.getNextAvailable();
 		if (next) {
 			this.currentAccountIndex = next.index;
-			logDebug(`Rotated to account ${next.index}/${this.accounts.length}`);
+			logDebug(`Switched to account ${next.index}/${this.accounts.length}`);
 		} else {
 			logDebug("No available accounts (all rate limited)");
 		}
 		return next;
 	}
 
+	/**
+	 * Get the next available account in sequential order.
+	 * Searches from current index forward, wrapping around.
+	 * Returns null if all accounts are rate-limited.
+	 */
+	getNextAvailable(): ManagedAccount | null {
+		const count = this.accounts.length;
+		if (count === 0) return null;
+
+		// Start from account after current, search sequentially
+		for (let i = 1; i <= count; i++) {
+			const index = (this.currentAccountIndex + i) % count;
+			const account = this.accounts[index];
+			if (account && !isRateLimited(account)) {
+				account.lastUsed = Date.now();
+				return account;
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * @deprecated Use getNextAvailable() instead. Kept for backwards compatibility.
+	 */
 	getNext(): ManagedAccount | null {
-		const available = this.accounts.filter((a) => !isRateLimited(a));
-
-		if (available.length === 0) {
-			return null;
-		}
-
-		const account = available[this.currentIndex % available.length];
-		if (!account) {
-			return null;
-		}
-
-		this.currentIndex++;
-		account.lastUsed = Date.now();
-		return account;
+		return this.getNextAvailable();
 	}
 
 	markRateLimited(account: ManagedAccount, retryAfterMs: number): void {
