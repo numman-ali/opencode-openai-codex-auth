@@ -26,35 +26,44 @@ import type { Plugin, PluginInput } from "@opencode-ai/plugin";
 import type { Auth } from "@opencode-ai/sdk";
 import {
 	createAuthorizationFlow,
-	decodeJWT,
 	exchangeAuthorizationCode,
 	parseAuthorizationInput,
 	REDIRECT_URI,
 } from "./lib/auth/auth.js";
 import { openBrowserUrl } from "./lib/auth/browser.js";
 import { startLocalOAuthServer } from "./lib/auth/server.js";
-import { getCodexMode, loadPluginConfig } from "./lib/config.js";
+import {
+	limitAttemptCount,
+	markAccountFailure,
+	markAccountSuccess,
+	saveAccountPoolState,
+	selectAccountForRequest,
+	shouldRefreshStoredAccount,
+	syncCurrentAuthIntoPool,
+	updateAccountTokens,
+	upsertTokenSuccessIntoPool,
+} from "./lib/account-pool.js";
+import {
+	getCodexMode,
+	getRuntimeAccountConfig,
+	loadPluginConfig,
+} from "./lib/config.js";
 import {
 	AUTH_LABELS,
 	CODEX_BASE_URL,
 	DUMMY_API_KEY,
-	ERROR_MESSAGES,
-	JWT_CLAIM_PATH,
 	LOG_STAGES,
-	OPENAI_HEADER_VALUES,
-	OPENAI_HEADERS,
-	PLUGIN_NAME,
 	PROVIDER_ID,
 } from "./lib/constants.js";
 import { logRequest, logDebug } from "./lib/logger.js";
 import {
+	classifyAccountErrorResponse,
 	createCodexHeaders,
 	extractRequestUrl,
 	handleErrorResponse,
 	handleSuccessResponse,
-	refreshAndUpdateToken,
+	refreshAccountTokenWithLock,
 	rewriteUrlForCodex,
-	shouldRefreshToken,
 	transformRequestForCodex,
 } from "./lib/request/fetch-helpers.js";
 import type { UserConfig } from "./lib/types.js";
@@ -89,7 +98,11 @@ export const OpenAIAuthPlugin: Plugin = async ({ client }: PluginInput) => {
 				pkce.verifier,
 				REDIRECT_URI,
 			);
-			return tokens?.type === "success" ? tokens : { type: "failed" as const };
+			if (tokens?.type === "success") {
+				upsertTokenSuccessIntoPool(tokens);
+				return tokens;
+			}
+			return { type: "failed" as const };
 		},
 	});
 	return {
@@ -117,14 +130,9 @@ export const OpenAIAuthPlugin: Plugin = async ({ client }: PluginInput) => {
 					return {};
 				}
 
-				// Extract ChatGPT account ID from JWT access token
-				const decoded = decodeJWT(auth.access);
-				const accountId = decoded?.[JWT_CLAIM_PATH]?.chatgpt_account_id;
-
-				if (!accountId) {
-					logDebug(
-						`[${PLUGIN_NAME}] ${ERROR_MESSAGES.NO_ACCOUNT_ID} (skipping plugin)`,
-					);
+				const syncResult = syncCurrentAuthIntoPool(auth);
+				if (syncResult.pool.accounts.length === 0) {
+					logDebug("No valid OAuth account could be loaded into account pool");
 					return {};
 				}
 				// Extract user configuration (global + per-model options)
@@ -140,6 +148,7 @@ export const OpenAIAuthPlugin: Plugin = async ({ client }: PluginInput) => {
 				// Priority: CODEX_MODE env var > config file > default (true)
 				const pluginConfig = loadPluginConfig();
 				const codexMode = getCodexMode(pluginConfig);
+				const runtimeAccountConfig = getRuntimeAccountConfig(pluginConfig);
 
 				// Return SDK configuration
 				return {
@@ -164,10 +173,27 @@ export const OpenAIAuthPlugin: Plugin = async ({ client }: PluginInput) => {
 						input: Request | string | URL,
 						init?: RequestInit,
 					): Promise<Response> {
-						// Step 1: Check and refresh token if needed
-						let currentAuth = await getAuth();
-						if (shouldRefreshToken(currentAuth)) {
-							currentAuth = await refreshAndUpdateToken(currentAuth, client);
+						const latestAuth = await getAuth();
+						const synced = syncCurrentAuthIntoPool(latestAuth);
+						const accountPool = synced.pool;
+						const primaryAccountId = synced.activeAccount?.accountId;
+
+						if (accountPool.accounts.length === 0) {
+							return new Response(
+								JSON.stringify({
+									error: {
+										code: "no_oauth_accounts",
+										message:
+											"No OAuth accounts are available. Run `opencode auth login` to add an account.",
+									},
+								}),
+								{
+									status: 429,
+									headers: {
+										"content-type": "application/json",
+									},
+								},
+							);
 						}
 
 						// Step 2: Extract and rewrite URL for Codex backend
@@ -175,7 +201,7 @@ export const OpenAIAuthPlugin: Plugin = async ({ client }: PluginInput) => {
 						const url = rewriteUrlForCodex(originalUrl);
 
 						// Step 3: Transform request body with model-specific Codex instructions
-						// Instructions are fetched per model family (codex-max, codex, gpt-5.1)
+					// Instructions are fetched per model family (gpt-5.3-codex, gpt-5.2-codex, codex-max, codex, gpt-5.2, gpt-5.1)
 						// Capture original stream value before transformation
 						// generateText() sends no stream field, streamText() sends stream=true
 						const originalBody = init?.body ? JSON.parse(init.body as string) : {};
@@ -189,39 +215,201 @@ export const OpenAIAuthPlugin: Plugin = async ({ client }: PluginInput) => {
 						);
 						const requestInit = transformation?.updatedInit ?? init;
 
-						// Step 4: Create headers with OAuth and ChatGPT account info
-						const accessToken =
-							currentAuth.type === "oauth" ? currentAuth.access : "";
-						const headers = createCodexHeaders(
-							requestInit,
-							accountId,
-							accessToken,
-							{
+						const attemptLimit = limitAttemptCount(accountPool, runtimeAccountConfig);
+						const attemptedAccounts = new Set<string>();
+						let lastResponse: Response | null = null;
+
+						for (let attempt = 0; attempt < attemptLimit; attempt += 1) {
+							const now = Date.now();
+							const selectedAccount = selectAccountForRequest(
+								accountPool,
+								runtimeAccountConfig.strategy,
+								now,
+							);
+
+							if (!selectedAccount) {
+								break;
+							}
+
+							if (attemptedAccounts.has(selectedAccount.accountId)) {
+								continue;
+							}
+
+					attemptedAccounts.add(selectedAccount.accountId);
+
+					if (shouldRefreshStoredAccount(selectedAccount, now)) {
+								const refreshResult = await refreshAccountTokenWithLock(
+									selectedAccount.accountId,
+									selectedAccount.refresh,
+								);
+
+								if (refreshResult.type === "failed") {
+									markAccountFailure(
+										accountPool,
+										selectedAccount.accountId,
+										runtimeAccountConfig.authFailureCooldownSeconds,
+										now,
+									);
+									saveAccountPoolState(accountPool);
+									continue;
+								}
+
+								const updated = updateAccountTokens(
+									accountPool,
+									selectedAccount.accountId,
+									refreshResult,
+									now,
+								);
+								saveAccountPoolState(accountPool);
+
+								if (updated && primaryAccountId === updated.accountId) {
+									await client.auth.set({
+										path: { id: PROVIDER_ID },
+										body: {
+											type: "oauth",
+											access: updated.access,
+											refresh: updated.refresh,
+											expires: updated.expires,
+										},
+									});
+								}
+							}
+
+							const activeAccount =
+								accountPool.accounts.find(
+									(account) => account.accountId === selectedAccount.accountId,
+								)
+								?? selectedAccount;
+
+							const requestOptions = {
 								model: transformation?.body.model,
-								promptCacheKey: (transformation?.body as any)?.prompt_cache_key,
-							},
-						);
+								promptCacheKey: transformation?.body.prompt_cache_key,
+							};
 
-						// Step 5: Make request to Codex API
-						const response = await fetch(url, {
-							...requestInit,
-							headers,
-						});
+							let headers = createCodexHeaders(
+								requestInit,
+								activeAccount.accountId,
+								activeAccount.access,
+								requestOptions,
+							);
 
-						// Step 6: Log response
-						logRequest(LOG_STAGES.RESPONSE, {
-							status: response.status,
-							ok: response.ok,
-							statusText: response.statusText,
-							headers: Object.fromEntries(response.headers.entries()),
-						});
+							let response = await fetch(url, {
+								...requestInit,
+								headers,
+							});
 
-						// Step 7: Handle error or success response
-						if (!response.ok) {
+							logRequest(LOG_STAGES.RESPONSE, {
+								accountId: activeAccount.accountId,
+								status: response.status,
+								ok: response.ok,
+								statusText: response.statusText,
+								headers: Object.fromEntries(response.headers.entries()),
+							});
+
+							let errorClass = response.ok
+								? "none"
+								: await classifyAccountErrorResponse(response);
+
+							if (errorClass === "auth") {
+								const refreshResult = await refreshAccountTokenWithLock(
+									activeAccount.accountId,
+									activeAccount.refresh,
+								);
+
+								if (refreshResult.type === "success") {
+									const updated = updateAccountTokens(
+										accountPool,
+										activeAccount.accountId,
+										refreshResult,
+										Date.now(),
+									);
+									saveAccountPoolState(accountPool);
+
+									if (updated && primaryAccountId === updated.accountId) {
+										await client.auth.set({
+											path: { id: PROVIDER_ID },
+											body: {
+												type: "oauth",
+												access: updated.access,
+												refresh: updated.refresh,
+												expires: updated.expires,
+											},
+										});
+									}
+
+									if (updated) {
+										headers = createCodexHeaders(
+											requestInit,
+											updated.accountId,
+											updated.access,
+											requestOptions,
+										);
+
+										response = await fetch(url, {
+											...requestInit,
+											headers,
+										});
+
+										logRequest(LOG_STAGES.RESPONSE, {
+											accountId: updated.accountId,
+											status: response.status,
+											ok: response.ok,
+											statusText: response.statusText,
+											headers: Object.fromEntries(response.headers.entries()),
+										});
+
+										errorClass = response.ok
+											? "none"
+											: await classifyAccountErrorResponse(response);
+									}
+								}
+							}
+
+							if (response.ok) {
+								markAccountSuccess(accountPool, activeAccount.accountId, Date.now());
+								saveAccountPoolState(accountPool);
+								return await handleSuccessResponse(response, isStreaming);
+							}
+
+							if (errorClass === "rate_limit" || errorClass === "auth") {
+								const cooldownSeconds =
+									errorClass === "rate_limit"
+										? runtimeAccountConfig.rateLimitCooldownSeconds
+										: runtimeAccountConfig.authFailureCooldownSeconds;
+
+								markAccountFailure(
+									accountPool,
+									activeAccount.accountId,
+									cooldownSeconds,
+									Date.now(),
+								);
+								saveAccountPoolState(accountPool);
+								lastResponse = response;
+								continue;
+							}
+
 							return await handleErrorResponse(response);
 						}
 
-						return await handleSuccessResponse(response, isStreaming);
+						if (lastResponse) {
+							return await handleErrorResponse(lastResponse);
+						}
+
+						return new Response(
+							JSON.stringify({
+								error: {
+									code: "all_accounts_unavailable",
+									message:
+										"All configured OAuth accounts are temporarily unavailable. Please retry after cooldown or add more accounts.",
+								},
+							}),
+							{
+								status: 429,
+								headers: {
+									"content-type": "application/json",
+								},
+							},
+						);
 					},
 				};
 			},
@@ -265,17 +453,20 @@ export const OpenAIAuthPlugin: Plugin = async ({ client }: PluginInput) => {
 									return { type: "failed" as const };
 								}
 
-								const tokens = await exchangeAuthorizationCode(
-									result.code,
-									pkce.verifier,
-									REDIRECT_URI,
-								);
+							const tokens = await exchangeAuthorizationCode(
+								result.code,
+								pkce.verifier,
+								REDIRECT_URI,
+							);
 
-								return tokens?.type === "success"
-									? tokens
-									: { type: "failed" as const };
-							},
-						};
+							if (tokens?.type === "success") {
+								upsertTokenSuccessIntoPool(tokens);
+								return tokens;
+							}
+
+							return { type: "failed" as const };
+						},
+					};
 					},
 					},
 					{

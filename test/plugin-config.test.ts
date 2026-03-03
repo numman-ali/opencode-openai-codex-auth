@@ -1,9 +1,17 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { loadPluginConfig, getCodexMode } from '../lib/config.js';
+import { getCodexMode, getRuntimeAccountConfig, loadPluginConfig } from '../lib/config.js';
 import type { PluginConfig } from '../lib/types.js';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+
+const DEFAULT_CONFIG: PluginConfig = {
+	codexMode: true,
+	accountSelectionStrategy: 'round_robin',
+	rateLimitCooldownSeconds: 300,
+	authFailureCooldownSeconds: 90,
+	maxAccountsPerRequest: 5,
+};
 
 // Mock the fs module
 vi.mock('node:fs', async () => {
@@ -39,7 +47,7 @@ describe('Plugin Configuration', () => {
 
 			const config = loadPluginConfig();
 
-			expect(config).toEqual({ codexMode: true });
+			expect(config).toEqual(DEFAULT_CONFIG);
 			expect(mockExistsSync).toHaveBeenCalledWith(
 				path.join(os.homedir(), '.opencode', 'openai-codex-auth-config.json')
 			);
@@ -47,11 +55,23 @@ describe('Plugin Configuration', () => {
 
 		it('should load config from file when it exists', () => {
 			mockExistsSync.mockReturnValue(true);
-			mockReadFileSync.mockReturnValue(JSON.stringify({ codexMode: false }));
+			mockReadFileSync.mockReturnValue(JSON.stringify({
+				codexMode: false,
+				accountSelectionStrategy: 'sticky',
+				rateLimitCooldownSeconds: 120,
+				authFailureCooldownSeconds: 45,
+				maxAccountsPerRequest: 3,
+			}));
 
 			const config = loadPluginConfig();
 
-			expect(config).toEqual({ codexMode: false });
+			expect(config).toEqual({
+				codexMode: false,
+				accountSelectionStrategy: 'sticky',
+				rateLimitCooldownSeconds: 120,
+				authFailureCooldownSeconds: 45,
+				maxAccountsPerRequest: 3,
+			});
 		});
 
 		it('should merge user config with defaults', () => {
@@ -60,7 +80,24 @@ describe('Plugin Configuration', () => {
 
 			const config = loadPluginConfig();
 
-			expect(config).toEqual({ codexMode: true });
+			expect(config).toEqual(DEFAULT_CONFIG);
+		});
+
+		it('should normalize invalid account config values', () => {
+			mockExistsSync.mockReturnValue(true);
+			mockReadFileSync.mockReturnValue(JSON.stringify({
+				accountSelectionStrategy: 'invalid-value',
+				rateLimitCooldownSeconds: -10,
+				authFailureCooldownSeconds: -20,
+				maxAccountsPerRequest: 0,
+			}));
+
+			const config = loadPluginConfig();
+
+			expect(config.accountSelectionStrategy).toBe('round_robin');
+			expect(config.rateLimitCooldownSeconds).toBe(1);
+			expect(config.authFailureCooldownSeconds).toBe(0);
+			expect(config.maxAccountsPerRequest).toBe(1);
 		});
 
 		it('should handle invalid JSON gracefully', () => {
@@ -70,7 +107,7 @@ describe('Plugin Configuration', () => {
 			const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 			const config = loadPluginConfig();
 
-			expect(config).toEqual({ codexMode: true });
+			expect(config).toEqual(DEFAULT_CONFIG);
 			expect(consoleSpy).toHaveBeenCalled();
 			consoleSpy.mockRestore();
 		});
@@ -84,7 +121,7 @@ describe('Plugin Configuration', () => {
 			const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 			const config = loadPluginConfig();
 
-			expect(config).toEqual({ codexMode: true });
+			expect(config).toEqual(DEFAULT_CONFIG);
 			expect(consoleSpy).toHaveBeenCalled();
 			consoleSpy.mockRestore();
 		});
@@ -146,7 +183,7 @@ describe('Plugin Configuration', () => {
 		});
 	});
 
-	describe('Priority order', () => {
+		describe('Priority order', () => {
 		it('should follow priority: env var > config file > default', () => {
 			// Test 1: env var overrides config
 			process.env.CODEX_MODE = '0';
@@ -158,6 +195,35 @@ describe('Plugin Configuration', () => {
 
 			// Test 3: default when neither set
 			expect(getCodexMode({})).toBe(true);
+		});
+	});
+
+	describe('getRuntimeAccountConfig', () => {
+		it('returns normalized runtime account config from plugin config', () => {
+			const runtime = getRuntimeAccountConfig({
+				accountSelectionStrategy: 'sticky',
+				rateLimitCooldownSeconds: 111,
+				authFailureCooldownSeconds: 22,
+				maxAccountsPerRequest: 4,
+			});
+
+			expect(runtime).toEqual({
+				strategy: 'sticky',
+				rateLimitCooldownSeconds: 111,
+				authFailureCooldownSeconds: 22,
+				maxAccountsPerRequest: 4,
+			});
+		});
+
+		it('falls back to defaults when runtime account fields are missing', () => {
+			const runtime = getRuntimeAccountConfig({ codexMode: true });
+
+			expect(runtime).toEqual({
+				strategy: 'round_robin',
+				rateLimitCooldownSeconds: 300,
+				authFailureCooldownSeconds: 90,
+				maxAccountsPerRequest: 5,
+			});
 		});
 	});
 });

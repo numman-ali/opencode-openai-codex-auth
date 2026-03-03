@@ -91,6 +91,15 @@ describe('Request Transformer Module', () => {
 				expect(normalizeModel('openai/gpt-5.2-codex-xhigh')).toBe('gpt-5.2-codex');
 			});
 
+			it('should normalize gpt-5.3 codex presets', async () => {
+				expect(normalizeModel('gpt-5.3-codex')).toBe('gpt-5.3-codex');
+				expect(normalizeModel('gpt-5.3-codex-low')).toBe('gpt-5.3-codex');
+				expect(normalizeModel('gpt-5.3-codex-medium')).toBe('gpt-5.3-codex');
+				expect(normalizeModel('gpt-5.3-codex-high')).toBe('gpt-5.3-codex');
+				expect(normalizeModel('gpt-5.3-codex-xhigh')).toBe('gpt-5.3-codex');
+				expect(normalizeModel('openai/gpt-5.3-codex-xhigh')).toBe('gpt-5.3-codex');
+			});
+
 			it('should normalize gpt-5.1 codex and mini slugs', async () => {
 				expect(normalizeModel('gpt-5.1-codex')).toBe('gpt-5.1-codex');
 				expect(normalizeModel('openai/gpt-5.1-codex')).toBe('gpt-5.1-codex');
@@ -615,7 +624,6 @@ describe('Request Transformer Module', () => {
 					model: 'gpt-5-codex',
 					input: [],
 					// Host-provided key (OpenCode session id)
-					// @ts-expect-error extra field allowed
 					prompt_cache_key: 'ses_host_key_123',
 				};
 				const result: any = await transformRequestBody(body, codexInstructions);
@@ -907,6 +915,16 @@ describe('Request Transformer Module', () => {
 			expect(result.reasoning?.effort).toBe('high');
 		});
 
+		it('should default gpt-5.3-codex to high effort', async () => {
+			const body: RequestBody = {
+				model: 'gpt-5.3-codex',
+				input: [],
+			};
+			const result = await transformRequestBody(body, codexInstructions);
+			expect(result.model).toBe('gpt-5.3-codex');
+			expect(result.reasoning?.effort).toBe('high');
+		});
+
 		it('should preserve xhigh for codex-max when requested', async () => {
 			const body: RequestBody = {
 				model: 'gpt-5.1-codex-max-xhigh',
@@ -943,6 +961,45 @@ describe('Request Transformer Module', () => {
 			expect(result.model).toBe('gpt-5.2-codex');
 			expect(result.reasoning?.effort).toBe('xhigh');
 			expect(result.reasoning?.summary).toBe('detailed');
+		});
+
+		it('should preserve xhigh for gpt-5.3-codex when requested', async () => {
+			const body: RequestBody = {
+				model: 'gpt-5.3-codex-xhigh',
+				input: [],
+			};
+			const userConfig: UserConfig = {
+				global: { reasoningSummary: 'auto' },
+				models: {
+					'gpt-5.3-codex-xhigh': {
+						options: { reasoningEffort: 'xhigh', reasoningSummary: 'detailed' },
+					},
+				},
+			};
+			const result = await transformRequestBody(body, codexInstructions, userConfig);
+			expect(result.model).toBe('gpt-5.3-codex');
+			expect(result.reasoning?.effort).toBe('xhigh');
+			expect(result.reasoning?.summary).toBe('detailed');
+		});
+
+		it('should apply per-model options when model includes provider prefix', async () => {
+			const body: RequestBody = {
+				model: 'openai/gpt-5.3-codex-xhigh',
+				input: [],
+			};
+			const userConfig: UserConfig = {
+				global: { reasoningEffort: 'medium', reasoningSummary: 'auto', textVerbosity: 'medium' },
+				models: {
+					'gpt-5.3-codex-xhigh': {
+						options: { reasoningEffort: 'xhigh', reasoningSummary: 'detailed', textVerbosity: 'high' },
+					},
+				},
+			};
+			const result = await transformRequestBody(body, codexInstructions, userConfig);
+			expect(result.model).toBe('gpt-5.3-codex');
+			expect(result.reasoning?.effort).toBe('xhigh');
+			expect(result.reasoning?.summary).toBe('detailed');
+			expect(result.text?.verbosity).toBe('high');
 		});
 
 		it('should downgrade xhigh to high for non-max codex', async () => {
@@ -1012,6 +1069,20 @@ describe('Request Transformer Module', () => {
 			};
 			const result = await transformRequestBody(body, codexInstructions, userConfig);
 			expect(result.model).toBe('gpt-5.2-codex');
+			expect(result.reasoning?.effort).toBe('low');
+		});
+
+		it('should upgrade none to low for GPT-5.3-codex (codex does not support none)', async () => {
+			const body: RequestBody = {
+				model: 'gpt-5.3-codex',
+				input: [],
+			};
+			const userConfig: UserConfig = {
+				global: { reasoningEffort: 'none' },
+				models: {},
+			};
+			const result = await transformRequestBody(body, codexInstructions, userConfig);
+			expect(result.model).toBe('gpt-5.3-codex');
 			expect(result.reasoning?.effort).toBe('low');
 		});
 

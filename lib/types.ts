@@ -9,6 +9,56 @@ export interface PluginConfig {
 	 * @default true
 	 */
 	codexMode?: boolean;
+	/**
+	 * Account selection strategy for multi-account rotation
+	 * @default "round_robin"
+	 */
+	accountSelectionStrategy?: AccountSelectionStrategy;
+	/**
+	 * Cooldown applied after rate limit errors (seconds)
+	 * @default 300
+	 */
+	rateLimitCooldownSeconds?: number;
+	/**
+	 * Cooldown applied after auth errors (seconds)
+	 * @default 90
+	 */
+	authFailureCooldownSeconds?: number;
+	/**
+	 * Maximum number of accounts to try per request
+	 * @default 5
+	 */
+	maxAccountsPerRequest?: number;
+}
+
+export type AccountSelectionStrategy = "round_robin" | "sticky";
+
+export interface OAuthAccountRecord {
+	accountId: string;
+	access: string;
+	refresh: string;
+	expires: number;
+	addedAt: number;
+	updatedAt: number;
+	lastUsedAt?: number;
+	lastFailureAt?: number;
+	failureCount?: number;
+	cooldownUntil?: number;
+	disabled?: boolean;
+}
+
+export interface AccountPoolState {
+	version: 1;
+	accounts: OAuthAccountRecord[];
+	roundRobinCursor: number;
+	stickyAccountId?: string;
+}
+
+export interface RuntimeAccountConfig {
+	strategy: AccountSelectionStrategy;
+	rateLimitCooldownSeconds: number;
+	authFailureCooldownSeconds: number;
+	maxAccountsPerRequest: number;
 }
 
 /**

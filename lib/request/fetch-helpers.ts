@@ -10,7 +10,7 @@ import { logRequest } from "../logger.js";
 import { getCodexInstructions, getModelFamily } from "../prompts/codex.js";
 import { transformRequestBody, normalizeModel } from "./request-transformer.js";
 import { convertSseToJson, ensureContentType } from "./response-handler.js";
-import type { UserConfig, RequestBody } from "../types.js";
+import type { RequestBody, TokenResult, UserConfig } from "../types.js";
 import {
 	PLUGIN_NAME,
 	HTTP_STATUS,
@@ -20,6 +20,8 @@ import {
 	ERROR_MESSAGES,
 	LOG_STAGES,
 } from "../constants.js";
+
+const refreshLocks = new Map<string, Promise<TokenResult>>();
 
 /**
  * Determines if the current auth token needs to be refreshed
@@ -39,6 +41,7 @@ export function shouldRefreshToken(auth: Auth): boolean {
 export async function refreshAndUpdateToken(
 	currentAuth: Auth,
 	client: OpencodeClient,
+	authPathId = "openai",
 ): Promise<Auth> {
 	const refreshToken = currentAuth.type === "oauth" ? currentAuth.refresh : "";
 	const refreshResult = await refreshAccessToken(refreshToken);
@@ -49,7 +52,7 @@ export async function refreshAndUpdateToken(
 
 	// Update stored credentials
 	await client.auth.set({
-		path: { id: "openai" },
+		path: { id: authPathId },
 		body: {
 			type: "oauth",
 			access: refreshResult.access,
@@ -66,6 +69,27 @@ export async function refreshAndUpdateToken(
 	}
 
 	return currentAuth;
+}
+
+/**
+ * Refresh account tokens with per-account lock to avoid duplicate refresh requests.
+ */
+export async function refreshAccountTokenWithLock(
+	accountId: string,
+	refreshToken: string,
+): Promise<TokenResult> {
+	const existing = refreshLocks.get(accountId);
+	if (existing) {
+		return existing;
+	}
+
+	const refreshPromise = refreshAccessToken(refreshToken)
+		.finally(() => {
+			refreshLocks.delete(accountId);
+		});
+
+	refreshLocks.set(accountId, refreshPromise);
+	return refreshPromise;
 }
 
 /**
@@ -239,6 +263,56 @@ export async function handleSuccessResponse(
 		statusText: response.statusText,
 		headers: responseHeaders,
 	});
+}
+
+export type AccountErrorClass = "none" | "auth" | "rate_limit";
+
+function hasUsageLimitSignal(text: string): boolean {
+	return /usage_limit_reached|usage_not_included|rate_limit_exceeded|usage limit/i.test(text);
+}
+
+/**
+ * Classify response for multi-account retry behavior.
+ */
+export async function classifyAccountErrorResponse(
+	response: Response,
+): Promise<AccountErrorClass> {
+	if (response.status === HTTP_STATUS.UNAUTHORIZED || response.status === HTTP_STATUS.TOO_MANY_REQUESTS) {
+		return response.status === HTTP_STATUS.UNAUTHORIZED ? "auth" : "rate_limit";
+	}
+
+	if (response.status === HTTP_STATUS.NOT_FOUND) {
+		const clone = response.clone();
+		let payload = "";
+		try {
+			payload = await clone.text();
+		} catch {
+			payload = "";
+		}
+
+		if (!payload) return "none";
+
+		let code = "";
+		try {
+			const parsed = JSON.parse(payload) as {
+				error?: { code?: unknown; type?: unknown };
+			};
+			const rawCode = parsed.error?.code ?? parsed.error?.type;
+			code = typeof rawCode === "string" ? rawCode : "";
+		} catch {
+			code = "";
+		}
+
+		if (hasUsageLimitSignal(`${code} ${payload}`.toLowerCase())) {
+			return "rate_limit";
+		}
+	}
+
+	if (response.status === HTTP_STATUS.FORBIDDEN) {
+		return "auth";
+	}
+
+	return "none";
 }
 
 async function mapUsageLimit404(response: Response): Promise<Response | null> {
