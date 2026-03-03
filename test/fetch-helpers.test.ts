@@ -1,12 +1,14 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import * as authModule from '../lib/auth/auth.js';
 import {
-    shouldRefreshToken,
-    refreshAndUpdateToken,
-    extractRequestUrl,
-    rewriteUrlForCodex,
-    createCodexHeaders,
-    handleErrorResponse,
+	classifyAccountErrorResponse,
+	shouldRefreshToken,
+	refreshAndUpdateToken,
+	refreshAccountTokenWithLock,
+	extractRequestUrl,
+	rewriteUrlForCodex,
+	createCodexHeaders,
+	handleErrorResponse,
 } from '../lib/request/fetch-helpers.js';
 import type { Auth } from '../lib/types.js';
 import { URL_PATHS, OPENAI_HEADERS, OPENAI_HEADER_VALUES } from '../lib/constants.js';
@@ -185,4 +187,51 @@ describe('Fetch Helpers Module', () => {
 			expect(headers.get(OPENAI_HEADERS.SESSION_ID)).toBeNull();
 		});
     });
+
+	describe('classifyAccountErrorResponse', () => {
+		it('classifies 429 as rate_limit', async () => {
+			const response = new Response('too many requests', { status: 429 });
+			await expect(classifyAccountErrorResponse(response)).resolves.toBe('rate_limit');
+		});
+
+		it('classifies usage-limit 404 as rate_limit', async () => {
+			const response = new Response(
+				JSON.stringify({ error: { code: 'usage_limit_reached' } }),
+				{ status: 404 },
+			);
+			await expect(classifyAccountErrorResponse(response)).resolves.toBe('rate_limit');
+		});
+
+		it('classifies 401 and 403 as auth', async () => {
+			const unauthorized = new Response('unauthorized', { status: 401 });
+			const forbidden = new Response('forbidden', { status: 403 });
+			await expect(classifyAccountErrorResponse(unauthorized)).resolves.toBe('auth');
+			await expect(classifyAccountErrorResponse(forbidden)).resolves.toBe('auth');
+		});
+
+		it('returns none for non-retryable statuses', async () => {
+			const response = new Response('bad request', { status: 400 });
+			await expect(classifyAccountErrorResponse(response)).resolves.toBe('none');
+		});
+	});
+
+		describe('refreshAccountTokenWithLock', () => {
+		it('shares in-flight refresh promise for same account id', async () => {
+			const refreshSpy = vi.spyOn(authModule, 'refreshAccessToken').mockResolvedValue({
+				type: 'success',
+				access: 'new-access',
+				refresh: 'new-refresh',
+				expires: 1000,
+			});
+
+			const [resultA, resultB] = await Promise.all([
+				refreshAccountTokenWithLock('acct-a', 'refresh-token'),
+				refreshAccountTokenWithLock('acct-a', 'refresh-token'),
+			]);
+
+			expect(refreshSpy).toHaveBeenCalledTimes(1);
+			expect(resultA.type).toBe('success');
+			expect(resultB.type).toBe('success');
+		});
+	});
 });

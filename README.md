@@ -29,12 +29,12 @@ npx -y opencode-openai-codex-auth@latest
 Then:
 ```bash
 opencode auth login
-opencode run "write hello world to test.txt" --model=openai/gpt-5.2 --variant=medium
+opencode run "write hello world to test.txt" --model=openai/gpt-5.3-codex --variant=medium
 ```
 Legacy OpenCode (v1.0.209 and below):
 ```bash
 npx -y opencode-openai-codex-auth@latest --legacy
-opencode run "write hello world to test.txt" --model=openai/gpt-5.2-medium
+opencode run "write hello world to test.txt" --model=openai/gpt-5.3-codex-medium
 ```
 Uninstall:
 ```bash
@@ -43,6 +43,7 @@ npx -y opencode-openai-codex-auth@latest --uninstall --all
 ```
 ---
 ## 📦 Models
+- **gpt-5.3-codex** (low/medium/high/xhigh)
 - **gpt-5.2** (none/low/medium/high/xhigh)
 - **gpt-5.2-codex** (low/medium/high/xhigh)
 - **gpt-5.1-codex-max** (low/medium/high/xhigh)
@@ -54,14 +55,50 @@ npx -y opencode-openai-codex-auth@latest --uninstall --all
 - Modern (OpenCode v1.0.210+): `config/opencode-modern.json`
 - Legacy (OpenCode v1.0.209 and below): `config/opencode-legacy.json`
 
-Minimal configs are not supported for GPT‑5.x; use the full configs above.
+Minimal config is intended for smoke testing only; for stable GPT-5.x variants and presets, use the full configs above.
 ---
 ## ✅ Features
 - ChatGPT Plus/Pro OAuth authentication (official flow)
-- 22 model presets across GPT‑5.2 / GPT‑5.2 Codex / GPT‑5.1 families
+- Multi-account support: add multiple ChatGPT accounts and rotate automatically on rate limits/auth failures
+- 26 model presets across GPT‑5.3 Codex / GPT‑5.2 / GPT‑5.2 Codex / GPT‑5.1 families
 - Variant system support (v1.0.210+) + legacy presets
 - Multimodal input enabled for all models
 - Usage‑aware errors + automatic token refresh
+
+## 🔄 Multi-Account Rotation
+
+Add accounts by running login multiple times:
+
+```bash
+opencode auth login
+opencode auth login
+opencode auth login
+```
+
+The plugin stores account pool state in:
+
+- `~/.opencode/openai-codex-auth-accounts.json`
+
+Runtime strategy is configured in:
+
+- `~/.opencode/openai-codex-auth-config.json`
+
+Example:
+
+```json
+{
+  "codexMode": true,
+  "accountSelectionStrategy": "round_robin",
+  "rateLimitCooldownSeconds": 300,
+  "authFailureCooldownSeconds": 90,
+  "maxAccountsPerRequest": 5
+}
+```
+
+Available strategies:
+
+- `round_robin` (default): rotate through eligible accounts
+- `sticky`: keep using last successful account until it cools down or fails
 ---
 ## 📚 Docs
 - Getting Started: `docs/getting-started.md`

@@ -34,6 +34,7 @@ const uninstallRequested = args.has("--uninstall") || args.has("--all");
 const uninstallAll = args.has("--all");
 const dryRun = args.has("--dry-run");
 const skipCacheClear = args.has("--no-cache-clear");
+const resolvedHomeDir = process.env.HOME || process.env.USERPROFILE || homedir();
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, "..");
@@ -43,21 +44,26 @@ const templatePath = join(
 	useLegacy ? "opencode-legacy.json" : "opencode-modern.json"
 );
 
-const configDir = join(homedir(), ".config", "opencode");
+const configDir = join(resolvedHomeDir, ".config", "opencode");
 const configPathJson = join(configDir, "opencode.json");
 const configPathJsonc = join(configDir, "opencode.jsonc");
-const cacheDir = join(homedir(), ".cache", "opencode");
+const cacheDir = join(resolvedHomeDir, ".cache", "opencode");
 const cacheNodeModules = join(cacheDir, "node_modules", PLUGIN_NAME);
 const cacheBunLock = join(cacheDir, "bun.lock");
 const cachePackageJson = join(cacheDir, "package.json");
-const opencodeAuthPath = join(homedir(), ".opencode", "auth", "openai.json");
+const opencodeAuthPath = join(resolvedHomeDir, ".opencode", "auth", "openai.json");
 const pluginConfigPath = join(
-	homedir(),
+	resolvedHomeDir,
 	".opencode",
 	"openai-codex-auth-config.json",
 );
-const pluginLogDir = join(homedir(), ".opencode", "logs", "codex-plugin");
-const opencodeCacheDir = join(homedir(), ".opencode", "cache");
+const accountPoolPath = join(
+	resolvedHomeDir,
+	".opencode",
+	"openai-codex-auth-accounts.json",
+);
+const pluginLogDir = join(resolvedHomeDir, ".opencode", "logs", "codex-plugin");
+const opencodeCacheDir = join(resolvedHomeDir, ".opencode", "cache");
 
 function log(message) {
 	console.log(message);
@@ -252,10 +258,12 @@ async function clearPluginArtifacts() {
 	if (dryRun) {
 		log(`[dry-run] Would remove ${opencodeAuthPath}`);
 		log(`[dry-run] Would remove ${pluginConfigPath}`);
+		log(`[dry-run] Would remove ${accountPoolPath}`);
 		log(`[dry-run] Would remove ${pluginLogDir}`);
 	} else {
 		await rm(opencodeAuthPath, { force: true });
 		await rm(pluginConfigPath, { force: true });
+		await rm(accountPoolPath, { force: true });
 		await rm(pluginLogDir, { recursive: true, force: true });
 	}
 
@@ -270,6 +278,8 @@ async function clearPluginArtifacts() {
 		"gpt-5.2-instructions-meta.json",
 		"gpt-5.2-codex-instructions.md",
 		"gpt-5.2-codex-instructions-meta.json",
+		"gpt-5.3-codex-instructions.md",
+		"gpt-5.3-codex-instructions-meta.json",
 		"opencode-codex.txt",
 		"opencode-codex-meta.json",
 	];

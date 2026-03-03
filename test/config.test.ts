@@ -84,6 +84,22 @@ describe('Configuration Parsing', () => {
 			expect(codexMinimalReasoning.summary).toBe('auto');
 		});
 
+		it('should preserve xhigh for gpt-5.3-codex', () => {
+			const codex53 = getReasoningConfig('gpt-5.3-codex', {
+				reasoningEffort: 'xhigh',
+			});
+
+			expect(codex53.effort).toBe('xhigh');
+		});
+
+		it('should upgrade none to low for gpt-5.3-codex', () => {
+			const codex53 = getReasoningConfig('gpt-5.3-codex', {
+				reasoningEffort: 'none',
+			});
+
+			expect(codex53.effort).toBe('low');
+		});
+
 		it('should normalize "minimal" effort for non-codex models', () => {
 			const gpt5MinimalConfig = { reasoningEffort: 'minimal' as const };
 			const gpt5MinimalReasoning = getReasoningConfig('gpt-5', gpt5MinimalConfig);

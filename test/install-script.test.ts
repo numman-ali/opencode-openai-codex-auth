@@ -55,6 +55,7 @@ describe('Install script', () => {
 		expect(data.plugin).toContain('some-other-plugin@1.2.3');
 		expect(data.provider.openai.timeout).toBe(60000);
 		expect(data.provider.openai.models['custom-model']).toBeDefined();
+		expect(data.provider.openai.models['gpt-5.3-codex']).toBeDefined();
 		expect(data.provider.openai.models['gpt-5.2']).toBeDefined();
 	});
 
@@ -96,14 +97,15 @@ describe('Install script', () => {
 			'opencode.jsonc',
 			`{
   "plugin": ["some-other-plugin@1.2.3", "opencode-openai-codex-auth@4.2.0"],
-  "provider": {
-    "openai": {
-      "timeout": 60000,
-      "models": {
-        "custom-model": { "name": "Custom" },
-        "gpt-5.2": { "name": "GPT 5.2 (OAuth)" },
-        "gpt-5.2-codex": { "name": "GPT 5.2 Codex (OAuth)" }
-      }
+			"provider": {
+				"openai": {
+					"timeout": 60000,
+					"models": {
+						"custom-model": { "name": "Custom" },
+						"gpt-5.3-codex": { "name": "GPT 5.3 Codex (OAuth)" },
+						"gpt-5.2": { "name": "GPT 5.2 (OAuth)" },
+						"gpt-5.2-codex": { "name": "GPT 5.2 Codex (OAuth)" }
+					}
     },
     "anthropic": { "models": { "claude": { "name": "Claude" } } }
   }
@@ -116,6 +118,7 @@ describe('Install script', () => {
 		expect(data.plugin).toEqual(['some-other-plugin@1.2.3']);
 		expect(data.provider.openai.timeout).toBe(60000);
 		expect(data.provider.openai.models['custom-model']).toBeDefined();
+		expect(data.provider.openai.models['gpt-5.3-codex']).toBeUndefined();
 		expect(data.provider.openai.models['gpt-5.2']).toBeUndefined();
 		expect(data.provider.openai.models['gpt-5.2-codex']).toBeUndefined();
 		expect(data.provider.anthropic).toBeDefined();
@@ -135,14 +138,20 @@ describe('Install script', () => {
 		mkdirSync(join(opencodeDir, 'cache'), { recursive: true });
 		writeFileSync(join(opencodeDir, 'auth', 'openai.json'), '{}');
 		writeFileSync(join(opencodeDir, 'openai-codex-auth-config.json'), '{}');
+		writeFileSync(join(opencodeDir, 'openai-codex-auth-accounts.json'), '{}');
 		writeFileSync(join(opencodeDir, 'logs', 'codex-plugin', 'log.txt'), 'log');
 		writeFileSync(join(opencodeDir, 'cache', 'codex-instructions.md'), 'cache');
+		writeFileSync(join(opencodeDir, 'cache', 'gpt-5.3-codex-instructions.md'), 'cache53');
+		writeFileSync(join(opencodeDir, 'cache', 'gpt-5.3-codex-instructions-meta.json'), '{}');
 
 		runInstaller(['--uninstall', '--all', '--no-cache-clear'], homeDir);
 
 		expect(existsSync(join(opencodeDir, 'auth', 'openai.json'))).toBe(false);
 		expect(existsSync(join(opencodeDir, 'openai-codex-auth-config.json'))).toBe(false);
+		expect(existsSync(join(opencodeDir, 'openai-codex-auth-accounts.json'))).toBe(false);
 		expect(existsSync(join(opencodeDir, 'logs', 'codex-plugin'))).toBe(false);
 		expect(existsSync(join(opencodeDir, 'cache', 'codex-instructions.md'))).toBe(false);
+		expect(existsSync(join(opencodeDir, 'cache', 'gpt-5.3-codex-instructions.md'))).toBe(false);
+		expect(existsSync(join(opencodeDir, 'cache', 'gpt-5.3-codex-instructions-meta.json'))).toBe(false);
 	});
 });
