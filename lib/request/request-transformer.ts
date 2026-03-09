@@ -47,7 +47,41 @@ export function normalizeModel(model: string | undefined): string {
 	const normalized = modelId.toLowerCase();
 
 	// Priority order for pattern matching (most specific first):
-	// 1. GPT-5.2 Codex (newest codex model)
+	// 1. GPT-5.4 Pro (extended reasoning)
+	if (
+		normalized.includes("gpt-5.4-pro") ||
+		normalized.includes("gpt 5.4 pro")
+	) {
+		return "gpt-5.4-pro";
+	}
+
+	// 2. GPT-5.4 (newest general purpose model)
+	if (normalized.includes("gpt-5.4") || normalized.includes("gpt 5.4")) {
+		return "gpt-5.4";
+	}
+
+	// 3. GPT-5.3 Codex Spark (text-only, fast)
+	if (
+		normalized.includes("gpt-5.3-codex-spark") ||
+		normalized.includes("gpt 5.3 codex spark")
+	) {
+		return "gpt-5.3-codex-spark";
+	}
+
+	// 4. GPT-5.3 Codex
+	if (
+		normalized.includes("gpt-5.3-codex") ||
+		normalized.includes("gpt 5.3 codex")
+	) {
+		return "gpt-5.3-codex";
+	}
+
+	// 5. GPT-5.3 (general purpose)
+	if (normalized.includes("gpt-5.3") || normalized.includes("gpt 5.3")) {
+		return "gpt-5.3-chat-latest";
+	}
+
+	// 6. GPT-5.2 Codex (newest codex model)
 	if (
 		normalized.includes("gpt-5.2-codex") ||
 		normalized.includes("gpt 5.2 codex")
@@ -55,12 +89,12 @@ export function normalizeModel(model: string | undefined): string {
 		return "gpt-5.2-codex";
 	}
 
-	// 2. GPT-5.2 (general purpose)
+	// 3. GPT-5.2 (general purpose)
 	if (normalized.includes("gpt-5.2") || normalized.includes("gpt 5.2")) {
 		return "gpt-5.2";
 	}
 
-	// 3. GPT-5.1 Codex Max
+	// 4. GPT-5.1 Codex Max
 	if (
 		normalized.includes("gpt-5.1-codex-max") ||
 		normalized.includes("gpt 5.1 codex max")
@@ -195,6 +229,33 @@ export function getReasoningConfig(
 ): ReasoningConfig {
 	const normalizedName = modelName?.toLowerCase() ?? "";
 
+	// GPT-5.4 Pro (extended reasoning, supports medium/high/xhigh only)
+	const isGpt54Pro =
+		normalizedName.includes("gpt-5.4-pro") ||
+		normalizedName.includes("gpt 5.4 pro");
+
+	// GPT-5.4 general purpose (newest model, supports none/low/medium/high/xhigh)
+	const isGpt54General =
+		(normalizedName.includes("gpt-5.4") || normalizedName.includes("gpt 5.4")) &&
+		!isGpt54Pro;
+
+	// GPT-5.3 Codex Spark (text-only, fast - limited reasoning)
+	const isCodexSpark =
+		normalizedName.includes("codex-spark") ||
+		normalizedName.includes("codex spark");
+
+	// GPT-5.3 Codex (supports low/medium/high/xhigh)
+	const isGpt53Codex =
+		(normalizedName.includes("gpt-5.3-codex") ||
+		normalizedName.includes("gpt 5.3 codex")) &&
+		!isCodexSpark;
+
+	// GPT-5.3 general purpose
+	const isGpt53General =
+		(normalizedName.includes("gpt-5.3") || normalizedName.includes("gpt 5.3")) &&
+		!isGpt53Codex &&
+		!isCodexSpark;
+
 	// GPT-5.2 Codex is the newest codex model (supports xhigh, but not "none")
 	const isGpt52Codex =
 		normalizedName.includes("gpt-5.2-codex") ||
@@ -212,9 +273,10 @@ export function getReasoningConfig(
 		normalizedName.includes("codex mini") ||
 		normalizedName.includes("codex_mini") ||
 		normalizedName.includes("codex-mini-latest");
-	const isCodex = normalizedName.includes("codex") && !isCodexMini;
+	const isCodex = normalizedName.includes("codex") && !isCodexMini && !isCodexSpark;
 	const isLightweight =
 		!isCodexMini &&
+		!isCodexSpark &&
 		(normalizedName.includes("nano") ||
 			normalizedName.includes("mini"));
 
@@ -225,8 +287,8 @@ export function getReasoningConfig(
 		!isCodexMax &&
 		!isCodexMini;
 
-	// GPT 5.2, GPT 5.2 Codex, and Codex Max support xhigh reasoning
-	const supportsXhigh = isGpt52General || isGpt52Codex || isCodexMax;
+	// GPT 5.4, GPT 5.4 Pro, GPT 5.3 Codex, GPT 5.2, GPT 5.2 Codex, and Codex Max support xhigh reasoning
+	const supportsXhigh = isGpt54General || isGpt54Pro || isGpt53Codex || isGpt52General || isGpt52Codex || isCodexMax;
 
 	// GPT 5.1 general and GPT 5.2 general support "none" reasoning per:
 	// - OpenAI API docs: "gpt-5.1 defaults to none, supports: none, low, medium, high"
@@ -234,7 +296,7 @@ export function getReasoningConfig(
 	// - Codex CLI: docs/config.md lists "none" as valid for model_reasoning_effort
 	// - gpt-5.2 (being newer) also supports: none, low, medium, high, xhigh
 	// - Codex models (including GPT-5.2 Codex) do NOT support "none"
-	const supportsNone = isGpt52General || isGpt51General;
+	const supportsNone = isGpt54General || isGpt52General || isGpt51General;
 
 	// Default based on model type (Codex CLI defaults)
 	// Note: OpenAI docs say gpt-5.1 defaults to "none", but we default to "medium"
@@ -259,6 +321,20 @@ export function getReasoningConfig(
 		}
 		if (effort !== "high" && effort !== "medium") {
 			effort = "medium";
+		}
+	}
+
+	// GPT-5.4 Pro: minimum reasoning is medium (no none/low)
+	if (isGpt54Pro) {
+		if (effort === "none" || effort === "low" || effort === "minimal") {
+			effort = "medium";
+		}
+	}
+
+	// Codex Spark: text-only fast model, default to medium
+	if (isCodexSpark) {
+		if (effort === "none" || effort === "minimal") {
+			effort = "low";
 		}
 	}
 
