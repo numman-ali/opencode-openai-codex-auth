@@ -67,6 +67,7 @@ export function startLocalOAuthServer({ state }: { state: string }): Promise<OAu
 					err?.code,
 					") Falling back to manual paste.",
 				);
+				server.close();
 				resolve({
 					port: 1455,
 					ready: false,
