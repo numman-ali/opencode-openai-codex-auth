@@ -13,8 +13,66 @@
  */
 export const MODEL_MAP: Record<string, string> = {
 // ============================================================================
-// GPT-5.1 Codex Models
+// GPT-5.5 Models (supports none/low/medium/high/xhigh, schema carried over from 5.2)
 // ============================================================================
+	"gpt-5.5": "gpt-5.5",
+	"gpt-5.5-none": "gpt-5.5",
+	"gpt-5.5-low": "gpt-5.5",
+	"gpt-5.5-medium": "gpt-5.5",
+	"gpt-5.5-high": "gpt-5.5",
+	"gpt-5.5-xhigh": "gpt-5.5",
+
+	// ============================================================================
+	// GPT-5.5 Codex Models (low/medium/high/xhigh)
+	// ============================================================================
+	"gpt-5.5-codex": "gpt-5.5-codex",
+	"gpt-5.5-codex-low": "gpt-5.5-codex",
+	"gpt-5.5-codex-medium": "gpt-5.5-codex",
+	"gpt-5.5-codex-high": "gpt-5.5-codex",
+	"gpt-5.5-codex-xhigh": "gpt-5.5-codex",
+
+	// ============================================================================
+	// GPT-5.4 Models (supports none/low/medium/high/xhigh, schema carried over from 5.2)
+	// ============================================================================
+	"gpt-5.4": "gpt-5.4",
+	"gpt-5.4-none": "gpt-5.4",
+	"gpt-5.4-low": "gpt-5.4",
+	"gpt-5.4-medium": "gpt-5.4",
+	"gpt-5.4-high": "gpt-5.4",
+	"gpt-5.4-xhigh": "gpt-5.4",
+
+	// ============================================================================
+	// GPT-5.4 Codex Models (low/medium/high/xhigh)
+	// ============================================================================
+	"gpt-5.4-codex": "gpt-5.4-codex",
+	"gpt-5.4-codex-low": "gpt-5.4-codex",
+	"gpt-5.4-codex-medium": "gpt-5.4-codex",
+	"gpt-5.4-codex-high": "gpt-5.4-codex",
+	"gpt-5.4-codex-xhigh": "gpt-5.4-codex",
+
+	// ============================================================================
+	// GPT-5.4 Mini Models (400k context; same reasoning schema as gpt-5.4)
+	// ============================================================================
+	"gpt-5.4-mini": "gpt-5.4-mini",
+	"gpt-5.4-mini-none": "gpt-5.4-mini",
+	"gpt-5.4-mini-low": "gpt-5.4-mini",
+	"gpt-5.4-mini-medium": "gpt-5.4-mini",
+	"gpt-5.4-mini-high": "gpt-5.4-mini",
+	"gpt-5.4-mini-xhigh": "gpt-5.4-mini",
+
+	// ============================================================================
+	// GPT-5.4 Nano Models (400k context; same reasoning schema as gpt-5.4)
+	// ============================================================================
+	"gpt-5.4-nano": "gpt-5.4-nano",
+	"gpt-5.4-nano-none": "gpt-5.4-nano",
+	"gpt-5.4-nano-low": "gpt-5.4-nano",
+	"gpt-5.4-nano-medium": "gpt-5.4-nano",
+	"gpt-5.4-nano-high": "gpt-5.4-nano",
+	"gpt-5.4-nano-xhigh": "gpt-5.4-nano",
+
+	// ============================================================================
+	// GPT-5.1 Codex Models
+	// ============================================================================
 	"gpt-5.1-codex": "gpt-5.1-codex",
 	"gpt-5.1-codex-low": "gpt-5.1-codex",
 	"gpt-5.1-codex-medium": "gpt-5.1-codex",
@@ -119,4 +177,32 @@ export function getNormalizedModel(modelId: string): string | undefined {
  */
 export function isKnownModel(modelId: string): boolean {
 	return getNormalizedModel(modelId) !== undefined;
+}
+
+/**
+ * Wire model overrides
+ *
+ * Some normalized model names are our own internal "family key" - used to pick
+ * system instructions and reasoning-effort defaults - but are NOT valid model
+ * names on the ChatGPT/Codex backend itself. Confirmed via testing: unlike
+ * GPT-5.1/5.2, GPT-5.4/5.5 do not have a distinct "-codex" backend deployment -
+ * the ChatGPT backend rejects "gpt-5.4-codex"/"gpt-5.5-codex" outright
+ * ("model is not supported when using Codex with a ChatGPT account"). The
+ * "codex" flavor for these is purely a prompt/reasoning-defaults choice on our
+ * side, so the literal API call must use the plain model name.
+ */
+const WIRE_MODEL_OVERRIDES: Record<string, string> = {
+	"gpt-5.4-codex": "gpt-5.4",
+	"gpt-5.5-codex": "gpt-5.5",
+};
+
+/**
+ * Resolve the literal model name to send to the ChatGPT/Codex backend.
+ * Defaults to the normalized model name unchanged unless a wire override applies.
+ *
+ * @param normalizedModel - Our internal normalized/family-key model name
+ * @returns The model string to actually put on the wire
+ */
+export function resolveWireModel(normalizedModel: string): string {
+	return WIRE_MODEL_OVERRIDES[normalizedModel] ?? normalizedModel;
 }
