@@ -402,6 +402,18 @@ CODEX_MODE=1 opencode run "task"  # Temporarily enable
 - Messages bubble up in OpenCode exactly where SDK errors normally surface.
 - Helpful when working inside the OpenCode UI or CLI—users immediately see reset timing.
 
+### CODEX_BASE_URL
+
+**What it does:**
+- Overrides the ChatGPT backend URL the plugin talks to (default: `https://chatgpt.com/backend-api`)
+- OAuth headers and account info are still attached by the plugin as normal; only the destination host changes
+- Useful for routing traffic through a local optimization/logging proxy (e.g. Headroom) that forwards upstream
+
+**Usage:**
+```bash
+CODEX_BASE_URL=http://127.0.0.1:8787/backend-api opencode run "task"
+```
+
 ---
 
 ## Configuration Files
