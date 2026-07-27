@@ -6,8 +6,9 @@
 /** Plugin identifier for logging and error messages */
 export const PLUGIN_NAME = "openai-codex-plugin";
 
-/** Base URL for ChatGPT backend API */
-export const CODEX_BASE_URL = "https://chatgpt.com/backend-api";
+/** Base URL for ChatGPT backend API. Override with CODEX_BASE_URL to route through a local proxy. */
+export const CODEX_BASE_URL =
+	process.env.CODEX_BASE_URL || "https://chatgpt.com/backend-api";
 
 /** Dummy API key used for OpenAI SDK (actual auth via OAuth) */
 export const DUMMY_API_KEY = "chatgpt-oauth";
