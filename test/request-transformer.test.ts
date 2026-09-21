@@ -25,6 +25,24 @@ describe('Request Transformer Module', () => {
 			expect(normalizeModel('gpt-5')).toBe('gpt-5.1');
 		});
 
+		it('should pass through gpt-5.3+ model names unchanged', async () => {
+			expect(normalizeModel('gpt-5.5')).toBe('gpt-5.5');
+			expect(normalizeModel('GPT-5.5')).toBe('gpt-5.5');
+			expect(normalizeModel('gpt-5.6-luna')).toBe('gpt-5.6-luna');
+		});
+
+		it('should pass through gpt-6+ model names unchanged', async () => {
+			expect(normalizeModel('gpt-6-astra')).toBe('gpt-6-astra');
+			expect(normalizeModel('gpt-10')).toBe('gpt-10');
+			expect(normalizeModel('GPT-10-Astra')).toBe('gpt-10-astra');
+		});
+
+		it('should keep mapping legacy names after newer-model passthrough', async () => {
+			expect(normalizeModel('gpt-5.2')).toBe('gpt-5.2');
+			expect(normalizeModel('gpt-5.1-codex-max')).toBe('gpt-5.1-codex-max');
+			expect(normalizeModel('gpt-5-codex')).toBe('gpt-5.1-codex');
+		});
+
 		it('should normalize variants containing "codex" to gpt-5.1-codex', async () => {
 			expect(normalizeModel('openai/gpt-5-codex')).toBe('gpt-5.1-codex');
 			expect(normalizeModel('custom-gpt-5-codex-variant')).toBe('gpt-5.1-codex');

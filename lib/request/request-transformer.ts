@@ -41,6 +41,11 @@ export function normalizeModel(model: string | undefined): string {
 		return mappedModel;
 	}
 
+	// Newer models (gpt-5.3+, gpt-6+) pass through unchanged
+	if (/^gpt-(5\.([3-9]|\d{2,})|[6-9]|[1-9]\d)/i.test(modelId)) {
+		return modelId.toLowerCase();
+	}
+
 	// Fallback: Pattern-based matching for unknown/custom model names
 	// This preserves backwards compatibility with old verbose names
 	// like "GPT 5 Codex Low (ChatGPT Subscription)"
