@@ -114,6 +114,7 @@ describe('Configuration Parsing', () => {
 
 				expect(getReasoningConfig('gpt-6-luna', none).effort).toBe('none');
 				expect(getReasoningConfig('gpt-6-sol', none).effort).toBe('none');
+				expect(getReasoningConfig('gpt-6.1-sol', none).effort).toBe('none');
 				expect(getReasoningConfig('gpt-6-astra', none).effort).toBe('low');
 			});
 

@@ -96,10 +96,11 @@ export function normalizeModel(model: string | undefined): string {
 	// check, and the final "gpt-5" catch-all must never see a gpt-6 id: it would
 	// be rewritten to gpt-5.1, which the backend rejects outright. The tier is
 	// kept and any suffix dropped ("gpt-6-luna-fast", "GPT 6 Luna (OAuth)" ->
-	// "gpt-6-luna"), so a new tier needs no code change.
-	const gpt6Tier = normalized.match(/gpt[- ]6[- ]([a-z]+)/)?.[1];
-	if (gpt6Tier) {
-		return `gpt-6-${gpt6Tier}`;
+	// "gpt-6-luna"), so a new tier needs no code change. A minor version is
+	// kept too ("gpt-6.1-sol-high" -> "gpt-6.1-sol").
+	const gpt6 = normalized.match(/gpt[- ](6(?:\.\d+)?)[- ]([a-z]+)/);
+	if (gpt6) {
+		return `gpt-${gpt6[1]}-${gpt6[2]}`;
 	}
 
 	// 4. GPT-5.6 named tiers, then 5.5 / 5.4 / 5.3 general purpose.
@@ -305,7 +306,7 @@ export function getReasoningConfig(
 	const isGpt6 =
 		normalizedName.includes("gpt-6") || normalizedName.includes("gpt 6");
 	// Sol and Luna accept "none"; Astra rejects it (backend-verified 2026-09-23).
-	const isGpt6SolOrLuna = /gpt[- ]6[- ](sol|luna)/.test(normalizedName);
+	const isGpt6SolOrLuna = /gpt[- ]6(?:\.\d+)?[- ](sol|luna)/.test(normalizedName);
 
 	// GPT 5.2, GPT 5.2 Codex, Codex Max, the GPT 5.6 tiers, and GPT-6 accept
 	// xhigh. Anything missing here is silently downgraded to high below.

@@ -113,6 +113,9 @@ describe('Request Transformer Module', () => {
 				expect(normalizeModel('gpt-6-sol')).toBe('gpt-6-sol');
 				expect(normalizeModel('gpt-6-sol-max')).toBe('gpt-6-sol');
 				expect(normalizeModel('gpt-6-sol-fast')).toBe('gpt-6-sol');
+				expect(normalizeModel('gpt-6.1-sol')).toBe('gpt-6.1-sol');
+				expect(normalizeModel('openai/gpt-6.1-sol-high')).toBe('gpt-6.1-sol');
+				expect(normalizeModel('GPT 6.1 Sol (OAuth)')).toBe('gpt-6.1-sol');
 			});
 
 			it('should normalize gpt-5.1 codex and mini slugs', async () => {
