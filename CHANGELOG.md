@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented here. Dates use the ISO format (YYYY-MM-DD).
 
+## [4.5.0] - 2026-10-17
+
+**Model release**: GPT-5.3 through GPT-6.1 work with ChatGPT accounts again.
+
+### Added
+- **GPT-5.3 / 5.4 / 5.5** model ids, including `-fast` variants.
+- **GPT-5.6 Sol / Terra / Luna** and **GPT-6 Astra** in the model map and installer configs.
+- **Any GPT-6 tier** (`gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol`, ...) passes through unchanged; new tiers need no code change.
+
+### Fixed
+- **Silent downgrade to `gpt-5.1`**: unknown GPT-6 ids were rewritten to `gpt-5.1`, which the backend rejects for ChatGPT accounts.
+- **`-fast` ids** map to their base model (the backend rejects them).
+- **Reasoning effort**: `xhigh` kept for 5.6 / 6; `none` kept for GPT-6 Sol and Luna, lifted to `low` for Astra.
+- **Prompts**: the 5.6 and GPT-6 families get the 5.2-generation Codex prompt.
+- **SSE parsing** hardened for non-standard Codex streams.
+
 ## [4.4.0] - 2026-01-09
 
 **Maintenance release**: OAuth success page version sync.
